@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>حساب العميل</title>
+  <style>
+    body { font-family:'Cairo',sans-serif; background:#eef2f7; margin:0; padding:20px; color:#333; }
+    header { text-align:center; }
+    h1 { color:#cc3300; }
+
+    a.back, a.back-bottom {
+      display:inline-block; margin:10px 0; background:#003366; color:#fff; padding:8px 15px; border-radius:8px; text-decoration:none; font-weight:bold;
+    }
+    a.back:hover, a.back-bottom:hover { background:#005599; }
+
+    .top-actions{ display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    .btn { padding:10px 14px; border:none; border-radius:10px; cursor:pointer; font-weight:bold; }
+    .btn-red { background:#dc3545; color:#fff; }
+    .btn-red:hover { background:#b02a37; }
+    .btn-blue { background:#003366; color:#fff; }
+    .btn-blue:hover { background:#005599; }
+
+    form { display:grid; grid-template-columns:repeat(4,1fr) auto; gap:10px; margin:20px auto; max-width:980px; background:#fff; padding:20px; border-radius:12px; box-shadow:0 2px 6px rgba(0,0,0,0.1); }
+    input,button { padding:10px; border-radius:8px; border:1px solid #ccc; font-size:14px; }
+    button { background:#cc3300; color:#fff; border:none; cursor:pointer; font-weight:bold; transition:.3s; }
+    button:hover { background:#ff5500; }
+
+    table { width:100%; border-collapse:collapse; margin-top:20px; background:#fff; border-radius:12px; overflow:hidden; box-shadow:0 2px 6px rgba(0,0,0,0.1); }
+    th,td { padding:12px; border-bottom:1px solid #eee; text-align:center; }
+    th { background:#f5f5f5; color:#444; }
+    tr:hover { background:#fafafa; }
+
+    .action-btn { padding:6px 10px; border:none; border-radius:8px; cursor:pointer; font-size:13px; margin:2px; font-weight:bold; }
+    .edit { background:#ffc107; color:#333; }
+    .edit:hover { background:#e0a800; }
+    .delete { background:#dc3545; color:#fff; }
+    .delete:hover { background:#bd2130; }
+
+    tfoot td { font-weight:bold; background:#fafafa; }
+    .back-container { text-align:center; margin-top:20px; }
+
+    .msg{ text-align:center; margin-top:10px; font-weight:bold; }
+    .bad{ color:#b00020; }
+    .ok{ color:#0a7a2f; }
+    @media (max-width: 820px){
+      form{ grid-template-columns:1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1 id="title">حساب العميل</h1>
+  <a href="accounts.html" class="back">⬅️ رجوع إلى الحسابات</a>
+  <div class="top-actions">
+    <button class="btn btn-blue" onclick="window.print()">🖨️ طباعة</button>
+    <button class="btn btn-red" onclick="logout()">🚪 تسجيل خروج</button>
+  </div>
+  <div id="msg" class="msg"></div>
+</header>
+
+<form id="invoiceForm">
+  <input type="date" id="date" required>
+  <input type="text" id="driver" placeholder="🚚 اسم السائق" required>
+  <input type="text" id="cargo" placeholder="📦 الحمولة" required>
+  <input type="number" id="price" min="1" step="1000" placeholder="💰 السعر (د.ع)" required>
+  <button type="submit" id="submitBtn">➕ إضافة فاتورة</button>
+</form>
+
+<table>
+  <thead>
+    <tr>
+      <th>📅 التاريخ</th>
+      <th>🚚 السائق</th>
+      <th>📦 الحمولة</th>
+      <th>💰 السعر</th>
+      <th>⚙️ خيارات</th>
+    </tr>
+  </thead>
+  <tbody id="rows"></tbody>
+  <tfoot>
+    <tr>
+      <td colspan="3">الإجمالي</td>
+      <td id="total"></td>
+      <td></td>
+    </tr>
+  </tfoot>
+</table>
+
+<div class="back-container">
+  <a href="accounts.html" class="back-bottom">🔙 رجوع إلى الحسابات</a>
+</div>
+
+<!-- Firebase (Compat) -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+
+<script>
+  // 🔥 بدّل القيم من Firebase Console > Project settings
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT_ID"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+  const auth = firebase.auth();
+
+  const msgEl = document.getElementById("msg");
+  function showMsg(text, ok=false){
+    msgEl.className = "msg " + (ok ? "ok" : "bad");
+    msgEl.textContent = text;
+  }
+
+  // ====== قراءة اسم العميل من الرابط ======
+  const params = new URLSearchParams(location.search);
+  const clientId = params.get("name"); // هنا نستخدم ID (من accounts.html)
+  if(!clientId){
+    alert("اسم/معرّف العميل غير موجود في الرابط.");
+    location.href = "accounts.html";
+  }
+
+  document.getElementById("title").textContent = "حساب العميل: " + clientId;
+
+  // ====== حالة الصفحة ======
+  let list = [];          // [{id, date, driver, cargo, price}]
+  let editId = null;      // id الفاتورة اللي نعدلها
+  const tbody = document.getElementById("rows");
+  const totalEl = document.getElementById("total");
+  const submitBtn = document.getElementById("submitBtn");
+
+  // ====== حماية: لازم يكون مسجل دخول ======
+  auth.onAuthStateChanged(async (user) => {
+    if(!user){
+      location.href = "login.html";
+      return;
+    }
+
+    // تاريخ اليوم افتراضي
+    document.getElementById("date").valueAsDate = new Date();
+
+    // تأكد أن وثيقة العميل موجودة (لو دخل مباشرة)
+    await db.collection("clients").doc(clientId).set({
+      name: clientId,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge:true });
+
+    await loadInvoices();
+  });
+
+  async function logout(){
+    await auth.signOut();
+    location.href = "login.html";
+  }
+
+  // ====== تحميل الفواتير ======
+  async function loadInvoices(){
+    tbody.innerHTML = `<tr><td colspan="5">⏳ تحميل...</td></tr>`;
+    try{
+      const snap = await db
+        .collection("clients").doc(clientId)
+        .collection("invoices")
+        .orderBy("date", "asc")
+        .get();
+
+      list = [];
+      snap.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+
+      render();
+    }catch(err){
+      tbody.innerHTML = `<tr><td colspan="5">❌ فشل التحميل</td></tr>`;
+      showMsg("❌ خطأ: " + (err.message || err));
+    }
+  }
+
+  // ====== عرض الجدول ======
+  function render(){
+    tbody.innerHTML = "";
+    let total = 0;
+
+    if(list.length === 0){
+      tbody.innerHTML = `<tr><td colspan="5">لا يوجد فواتير بعد.</td></tr>`;
+      totalEl.textContent = "0";
+      return;
+    }
+
+    list.forEach((e) => {
+      const tr = document.createElement("tr");
+      const priceNum = Number(e.price || 0);
+      total += priceNum;
+
+      tr.innerHTML = `
+        <td>${e.date || ""}</td>
+        <td>${e.driver || ""}</td>
+        <td>${e.cargo || ""}</td>
+        <td>${priceNum.toLocaleString("en-US")}</td>
+        <td>
+          <button class="action-btn edit" onclick="editInvoice('${e.id}')">✏️ تعديل</button>
+          <button class="action-btn delete" onclick="deleteInvoice('${e.id}')">🗑️ حذف</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    totalEl.textContent = total.toLocaleString("en-US");
+  }
+
+  // ====== إضافة/تعديل ======
+  document.getElementById("invoiceForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+
+    const entry = {
+      date: document.getElementById("date").value,
+      driver: document.getElementById("driver").value.trim(),
+      cargo: document.getElementById("cargo").value.trim(),
+      price: Number(document.getElementById("price").value || 0),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+
+    if(!entry.date || !entry.driver || !entry.cargo || !entry.price || entry.price < 1){
+      showMsg("❌ تأكد من تعبئة الحقول بشكل صحيح.");
+      return;
+    }
+
+    try{
+      const ref = db.collection("clients").doc(clientId).collection("invoices");
+
+      if(editId){
+        await ref.doc(editId).set(entry, { merge:true });
+        editId = null;
+        submitBtn.textContent = "➕ إضافة فاتورة";
+        showMsg("✅ تم حفظ التعديل.", true);
+      }else{
+        entry.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+        await ref.add(entry);
+        showMsg("✅ تم إضافة الفاتورة.", true);
+      }
+
+      // حدّث بيانات العميل
+      await db.collection("clients").doc(clientId).set({
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge:true });
+
+      ev.target.reset();
+      document.getElementById("date").valueAsDate = new Date();
+      await loadInvoices();
+    }catch(err){
+      showMsg("❌ خطأ بالحفظ: " + (err.message || err));
+    }
+  });
+
+  // ====== تعبئة الفورم للتعديل ======
+  function editInvoice(id){
+    const e = list.find(x => x.id === id);
+    if(!e) return;
+
+    document.getElementById("date").value = e.date || "";
+    document.getElementById("driver").value = e.driver || "";
+    document.getElementById("cargo").value = e.cargo || "";
+    document.getElementById("price").value = e.price || "";
+
+    editId = id;
+    submitBtn.textContent = "💾 حفظ التعديل";
+    showMsg("✏️ وضع التعديل شغّال. لا تنسى تحفظ.", true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // ====== حذف ======
+  async function deleteInvoice(id){
+    if(!confirm("هل تريد حذف هذه الفاتورة؟")) return;
+
+    try{
+      await db.collection("clients").doc(clientId).collection("invoices").doc(id).delete();
+      showMsg("✅ تم الحذف.", true);
+      await loadInvoices();
+    }catch(err){
+      showMsg("❌ خطأ بالحذف: " + (err.message || err));
+    }
+  }
+</script>
+
+</body>
+</html>
