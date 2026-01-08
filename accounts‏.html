@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>جدول الحسابات – Ghadeer Logistics Trans</title>
+  <style>
+    body { font-family:"Segoe UI","Cairo",sans-serif; background:#003366; color:#fff; padding:20px; text-align:center; }
+    nav a { margin:0 15px; color:#ffd700; font-weight:bold; text-decoration:none; font-size:18px; }
+    img.logo { width:220px; margin:20px auto; display:block; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,.4); }
+    section { margin-top:20px; background:#fff; color:#003366; padding:20px; border-radius:12px; box-shadow:0 2px 6px rgba(0,0,0,.2); text-align:right; max-width:980px; margin-left:auto; margin-right:auto; }
+    .topbar { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+    .btn { padding:10px 14px; border:none; border-radius:10px; cursor:pointer; font-weight:bold; }
+    .btn-blue { background:#007bff; color:#fff; }
+    .btn-blue:hover { background:#0b66d0; }
+    .btn-red { background:#dc3545; color:#fff; }
+    .btn-red:hover { background:#b02a37; }
+
+    form { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+    input { padding:10px; border-radius:10px; border:1px solid #ddd; flex:1; min-width:220px; }
+
+    table { width:100%; border-collapse:collapse; margin-top:18px; background:#fff; color:#003366; overflow:hidden; border-radius:12px; }
+    th, td { border:1px solid #003366; padding:10px; text-align:center; }
+    th { background:#f3f6ff; }
+    tr:hover { background:#fafafa; }
+
+    .msg { margin-top:12px; font-size:15px; }
+    .bad { color:#b00020; font-weight:bold; }
+    .ok { color:#0a7a2f; font-weight:bold; }
+
+    @media print {
+      nav, .no-print { display:none !important; }
+      body { background:#fff; color:#000; }
+      section { box-shadow:none; }
+      table { border:1px solid #000; }
+    }
+  </style>
+</head>
+<body>
+
+<nav class="no-print">
+  <a href="index.html">🏠 الرئيسية</a>
+  <a href="about.html">📘 عن الشركة</a>
+  <a href="contact.html">📞 اتصل بنا</a>
+  <a href="track.html">📦 تعقب الشحنة</a>
+  <a href="accounts.html">📊 الحسابات</a>
+</nav>
+
+<img src="your-logo.jpeg" alt="Ghadeer Logo" class="logo" />
+
+<h1>📊 جدول الحسابات</h1>
+
+<section>
+  <div class="topbar no-print">
+    <div><strong id="userEmail">👤 ...</strong></div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <button class="btn btn-blue" onclick="window.print()">🖨️ طباعة</button>
+      <button class="btn btn-red" onclick="logout()">🚪 تسجيل خروج</button>
+    </div>
+  </div>
+
+  <form class="no-print" onsubmit="addClient(event)">
+    <input id="clientName" type="text" placeholder="➕ اسم العميل الجديد" required />
+    <button class="btn btn-blue" type="submit" style="flex:0 0 auto;">إضافة عميل</button>
+  </form>
+
+  <div id="msg" class="msg"></div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم العميل</th>
+        <th>عدد الفواتير</th>
+        <th>الإجمالي (د.ع)</th>
+        <th class="no-print">فتح</th>
+        <th class="no-print">حذف</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</section>
+
+<!-- Firebase (Compat) -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+
+<script>
+  // 🔥 بدّل القيم من Firebase Console > Project settings
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT_ID"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+  const auth = firebase.auth();
+
+  const msgEl = document.getElementById("msg");
+  const rowsEl = document.getElementById("rows");
+  const userEmailEl = document.getElementById("userEmail");
+
+  function showMsg(text, ok=false){
+    msgEl.className = "msg " + (ok ? "ok" : "bad");
+    msgEl.textContent = text;
+  }
+
+  function safeClientId(name){
+    // نخليها ID نظيفة ومضمونة
+    return name.trim().replace(/\s+/g, " ").toLowerCase();
+  }
+
+  auth.onAuthStateChanged(async (user) => {
+    if(!user){
+      location.href = "login.html";
+      return;
+    }
+    userEmailEl.textContent = "👤 " + (user.email || "User");
+    await loadClients();
+  });
+
+  async function logout(){
+    await auth.signOut();
+    location.href = "login.html";
+  }
+
+  async function addClient(e){
+    e.preventDefault();
+    const nameRaw = document.getElementById("clientName").value.trim();
+    if(!nameRaw) return showMsg("❌ اكتب اسم العميل.");
+
+    const id = safeClientId(nameRaw);
+    try{
+      await db.collection("clients").doc(id).set({
+        name: nameRaw,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge:true });
+
+      document.getElementById("clientName").value = "";
+      showMsg("✅ تم إضافة/تحديث العميل.", true);
+      await loadClients();
+    }catch(err){
+      showMsg("❌ خطأ: " + (err.message || err));
+    }
+  }
+
+  async function loadClients(){
+    rowsEl.innerHTML = `<tr><td colspan="5">⏳ تحميل...</td></tr>`;
+
+    try{
+      const snap = await db.collection("clients").orderBy("name").get();
+      if(snap.empty){
+        rowsEl.innerHTML = `<tr><td colspan="5">لا يوجد عملاء بعد.</td></tr>`;
+        return;
+      }
+
+      rowsEl.innerHTML = "";
+      for (const doc of snap.docs){
+        const client = doc.data();
+        const clientId = doc.id;
+
+        // نجمع الإجمالي وعدد الفواتير (حل بسيط، مو أسرع شيء—بس واضح ويشتغل)
+        const invSnap = await db.collection("clients").doc(clientId).collection("invoices").get();
+        let total = 0;
+        invSnap.forEach(d => total += Number(d.data().price || 0));
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${client.name || clientId}</td>
+          <td>${invSnap.size}</td>
+          <td>${total.toLocaleString("en-US")}</td>
+          <td class="no-print">
+            <button class="btn btn-blue" onclick="openClient('${clientId}')">📂 فتح</button>
+          </td>
+          <td class="no-print">
+            <button class="btn btn-red" onclick="deleteClient('${clientId}', '${(client.name||clientId).replace(/'/g,"\\'")}')">🗑️ حذف</button>
+          </td>
+        `;
+        rowsEl.appendChild(tr);
+      }
+    }catch(err){
+      rowsEl.innerHTML = `<tr><td colspan="5">❌ فشل التحميل</td></tr>`;
+      showMsg("❌ خطأ: " + (err.message || err));
+    }
+  }
+
+  function openClient(clientId){
+    // نمرر ID كـ name حتى account.html يستخدمه
+    location.href = "account.html?name=" + encodeURIComponent(clientId);
+  }
+
+  async function deleteClient(clientId, displayName){
+    if(!confirm(`⚠️ حذف العميل "${displayName}" مع كل فواتيره؟`)) return;
+
+    try{
+      // حذف كل فواتير العميل (Firestore ما يحذف subcollection تلقائياً)
+      const invSnap = await db.collection("clients").doc(clientId).collection("invoices").get();
+      const batch = db.batch();
+      invSnap.forEach(d => batch.delete(d.ref));
+      await batch.commit();
+
+      await db.collection("clients").doc(clientId).delete();
+
+      showMsg("✅ تم الحذف.", true);
+      await loadClients();
+    }catch(err){
+      showMsg("❌ خطأ بالحذف: " + (err.message || err));
+    }
+  }
+</script>
+
+</body>
+</html>
